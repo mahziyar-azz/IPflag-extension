@@ -1,0 +1,32 @@
+# ---- build output ----------------------------------------------------------
+*.zip
+ipflag/
+dist/
+
+# ---- dev-only caches -------------------------------------------------------
+# FlagCDN w80 masters cached by scripts/download-flags.py (regenerated on demand)
+scripts/.flag-cache/
+
+# ---- Python ----------------------------------------------------------------
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# ---- editors / OS ----------------------------------------------------------
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ---- logs ------------------------------------------------------------------
+*.log
+npm-debug.log*
+
+# ---- local secrets (none are used by this project, kept as a guard) ---------
+.env
+.env.local
