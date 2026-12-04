@@ -27,6 +27,10 @@ desktop.ini
 *.log
 npm-debug.log*
 
+# ---- local notes -----------------------------------------------------------
+# AbuseIPDB API v2 — Integration Guide for AI Agents (internal reference only)
+abuseipdb-api-integration-guide.md
+
 # ---- local secrets (none are used by this project, kept as a guard) ---------
 .env
 .env.local
