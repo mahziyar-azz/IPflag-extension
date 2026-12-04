@@ -13,4 +13,4 @@
 [2026-12-04 16:09] - updated packaging for firefox zip
 [2026-12-04 16:09] - extended verify for firefox manifest
 [2026-12-04 16:09] - documented firefox install and differences
-[2026-12-04 16:09] - bumped version to 1.3.0
+[2026-12-04 16:09] - set version to 1.0
