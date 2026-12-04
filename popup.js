@@ -1,15 +1,18 @@
 /*
  * IPFlag — popup controller.
  *
- * The popup never talks to the API itself. It reads state from the service
- * worker (single owner of the request), subscribes to live updates, and
+ * The popup never talks to the API itself. It reads state from the background
+ * script (single owner of the request), subscribes to live updates, and
  * re-requests every 15 s while it stays open.
  */
 
 "use strict";
 
+const IS_FIREFOX = typeof browser !== "undefined" && Boolean(browser.runtime);
+
 const REFRESH_MS = 15000;
-const SEND_RETRY_MS = 400;
+const SEND_RETRY_DELAYS = [400, 1200, 2500];
+const ABUSE_ORIGIN = "https://api.abuseipdb.com/*";
 
 const CONTINENTS = {
   AF: "Africa",
@@ -23,9 +26,11 @@ const CONTINENTS = {
 
 const el = {};
 [
-  "app", "status", "statusText", "refreshBtn", "flag", "countryName", "countryCode",
-  "countryContinent", "ip", "copyBtn", "copyText", "banner", "city", "region",
-  "continent", "timezone", "coords", "postal", "apiRegion", "updated", "cadence",
+  "app", "refreshBtn", "gearBtn", "settingsPanel", "mainView", "flag",
+  "countryName", "countryCode", "countryContinent", "ip", "copyBtn", "copyText",
+  "banner", "city", "region", "continent", "timezone", "coords", "postal",
+  "abuse", "apiRegion", "updated", "apiKeyInput", "settingsStatus", "saveKeyBtn",
+  "forgetKeyBtn", "recheckBtn",
 ].forEach((id) => {
   el[id] = document.getElementById(id);
 });
@@ -38,10 +43,15 @@ let refreshTimer = 0;
 let tickTimer = 0;
 let lastRefreshStart = 0;
 
+/* AbuseIPDB reputation shown for the current IP. */
+let abuseIp = null;
+let abuseEntry = null;
+let abuseHasKey = null;
+
 /* ------------------------------------------------------------------ helpers */
 
 /** Promise wrapper that also absorbs "no receiver" errors from a cold worker. */
-function send(message, retry = true) {
+function send(message, attempt = 0) {
   return new Promise((resolve) => {
     let settled = false;
     const finish = (value) => {
@@ -53,19 +63,51 @@ function send(message, retry = true) {
     try {
       chrome.runtime.sendMessage(message, (response) => {
         if (chrome.runtime.lastError) {
-          if (retry) {
-            setTimeout(() => send(message, false).then(finish), SEND_RETRY_MS);
+          const delay = SEND_RETRY_DELAYS[attempt];
+          if (delay !== undefined) {
+            // A worker that is still booting needs a moment before it can answer.
+            setTimeout(() => send(message, attempt + 1).then(finish), delay);
           } else {
-            finish({ ok: false, error: chrome.runtime.lastError.message });
+            finish({ ok: false, error: chrome.runtime.lastError.message, transport: true });
           }
           return;
         }
         finish(response || { ok: false });
       });
     } catch (err) {
-      finish({ ok: false, error: String(err) });
+      finish({ ok: false, error: String(err), transport: true });
     }
   });
+}
+
+function friendlyError(message) {
+  if (!message) return "Background worker unavailable";
+  if (/message port closed|receiving end does not exist|could not establish/i.test(message)) {
+    return IS_FIREFOX
+      ? "The background script did not answer. Reload IPFlag at about:debugging and try again."
+      : "The background worker did not answer. Reload the extension at chrome://extensions and try again.";
+  }
+  return message;
+}
+
+/**
+ * Firefox grants declared host permissions at install, but the user can revoke
+ * them per site. Check before saving so a revoked permission is explained
+ * instead of surfacing as a generic network error.
+ */
+async function abuseHostAllowed() {
+  if (!chrome.permissions || typeof chrome.permissions.contains !== "function") return true;
+  try {
+    return await chrome.permissions.contains({ origins: [ABUSE_ORIGIN] });
+  } catch (_) {
+    return true;
+  }
+}
+
+function hostPermissionHint() {
+  return IS_FIREFOX
+    ? "Firefox is blocking api.abuseipdb.com. Open about:addons → IPFlag → Permissions and allow it, then save again."
+    : "Chrome is blocking api.abuseipdb.com. Open chrome://extensions → IPFlag → Site access and allow it, then save again.";
 }
 
 function countryName(code) {
@@ -141,31 +183,17 @@ function applyFlag(code) {
     el.flag.removeAttribute("srcset");
     el.flag.src = DEFAULT_FLAG;
   };
-  el.flag.srcset = flagPath(normalized, 64) + " 2x";
-  el.flag.src = flagPath(normalized, 32);
+  el.flag.srcset = flagPath(normalized, 160) + " 2x";
+  el.flag.src = flagPath(normalized, 80);
   el.flag.alt = "Flag of " + (countryName(normalized) || normalized.toUpperCase());
 }
 
 function renderStatus(state) {
   const hasData = Boolean(state && state.data);
-
-  if (refreshing) {
-    el.status.dataset.state = "loading";
-    el.statusText.textContent = hasData ? "Updating" : "Connecting";
-    return;
-  }
-  if (state && state.error) {
-    el.status.dataset.state = "error";
-    el.statusText.textContent = hasData ? "Offline" : "Error";
-    return;
-  }
-  if (hasData) {
-    el.status.dataset.state = "ok";
-    el.statusText.textContent = "Live";
-    return;
-  }
-  el.status.dataset.state = "loading";
-  el.statusText.textContent = "Connecting";
+  // No visible badge: the toolbar icon already carries the state. The body
+  // attribute keeps it machine-readable (and styleable) without adding chrome.
+  const value = refreshing ? "loading" : state && state.error ? (hasData ? "offline" : "error") : hasData ? "live" : "loading";
+  document.body.dataset.state = value;
 }
 
 function renderBanner(state) {
@@ -209,6 +237,9 @@ function render(state) {
       el[key].classList.remove("mono");
     });
     el.copyBtn.disabled = true;
+    abuseIp = null;
+    abuseEntry = null;
+    renderAbuse();
     updateTimestamp();
     return;
   }
@@ -235,6 +266,13 @@ function render(state) {
 
   setText(el.postal, data.postalCode);
   setText(el.apiRegion, data.region);
+
+  if (abuseIp !== data.ip) {
+    abuseIp = data.ip;
+    abuseEntry = null;
+    renderAbuse();
+    loadAbuse(data.ip);
+  }
 
   updateTimestamp();
 }
@@ -290,6 +328,91 @@ function updateTimestamp() {
   el.updated.title = new Date(updatedAt).toLocaleString() + (via ? " (fallback provider)" : "");
 }
 
+/* ---------------------------------------------------------- abuse render */
+
+function abuseLevel(score) {
+  if (score >= 75) return "high";
+  if (score >= 25) return "med";
+  return "low";
+}
+
+function setAbusePlaceholder(text) {
+  el.abuse.textContent = text;
+  el.abuse.classList.add("is-placeholder");
+  el.abuse.removeAttribute("title");
+}
+
+function renderAbuse() {
+  el.abuse.textContent = "";
+  el.abuse.classList.remove("is-placeholder");
+  el.abuse.removeAttribute("title");
+
+  if (!abuseIp) {
+    setAbusePlaceholder("—");
+    return;
+  }
+
+  if (abuseHasKey === false) {
+    setAbusePlaceholder("Add API key");
+    el.abuse.title = "Open settings to add your AbuseIPDB API key";
+    return;
+  }
+
+  if (!abuseEntry) {
+    setAbusePlaceholder("Checking…");
+    return;
+  }
+
+  if (abuseEntry.error) {
+    setAbusePlaceholder("Unavailable");
+    el.abuse.title = abuseEntry.error.message || "AbuseIPDB lookup failed";
+    return;
+  }
+
+  const total = Number(abuseEntry.totalReports) || 0;
+  const score = Number(abuseEntry.abuseConfidenceScore) || 0;
+
+  if (total === 0) {
+    const none = document.createElement("span");
+    none.className = "abuse-score";
+    none.dataset.level = "low";
+    none.textContent = "None reported";
+    el.abuse.append(none);
+  } else {
+    const count = document.createElement("span");
+    count.textContent = total + (total === 1 ? " report" : " reports");
+    const chip = document.createElement("span");
+    chip.className = "abuse-score";
+    chip.dataset.level = abuseLevel(score);
+    chip.textContent = score + "%";
+    el.abuse.append(count, document.createTextNode(" · "), chip);
+  }
+
+  const details = [];
+  details.push(total + (total === 1 ? " report in 90 days" : " reports in 90 days"));
+  details.push("abuse confidence " + score + "%");
+  if (abuseEntry.numDistinctUsers) details.push(abuseEntry.numDistinctUsers + " distinct reporters");
+  if (abuseEntry.lastReportedAt) {
+    details.push("last reported " + new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date(abuseEntry.lastReportedAt)));
+  }
+  if (abuseEntry.isTor) details.push("Tor exit node");
+  if (abuseEntry.isWhitelisted) details.push("whitelisted");
+  if (abuseEntry.isp) details.push(abuseEntry.isp);
+  details.push("checked " + relativeTime(abuseEntry.fetchedAt));
+  el.abuse.title = "AbuseIPDB — " + details.join(" · ");
+}
+
+async function loadAbuse(ip) {
+  const response = await send({ type: "GET_ABUSE", ip });
+  if (!response || !response.ok) return;
+  if (abuseIp !== (response.ip || ip)) return; // IP changed while asking
+  abuseHasKey = Boolean(response.hasKey);
+  // A live ABUSE_UPDATED push may have landed first; never overwrite it with
+  // the stale null from this read.
+  if (response.entry || !abuseEntry) abuseEntry = response.entry || null;
+  renderAbuse();
+}
+
 /* -------------------------------------------------------------------- flows */
 
 function setSpinning(on) {
@@ -316,7 +439,7 @@ async function runRefresh() {
     const fallback = currentState || { data: null, updatedAt: 0, attemptedAt: Date.now(), error: null };
     render({
       ...fallback,
-      error: { message: (response && response.error) || "Background worker unavailable", at: Date.now() },
+      error: { message: friendlyError(response && response.error), at: Date.now() },
     });
   }
   scheduleRefresh();
@@ -373,12 +496,127 @@ async function copyIp() {
 
 /* -------------------------------------------------------------------- wiring */
 
+function setSettingsStatus(text, tone) {
+  el.settingsStatus.textContent = text || "";
+  if (tone) el.settingsStatus.dataset.tone = tone;
+  else el.settingsStatus.removeAttribute("data-tone");
+}
+
+function setSettingsOpen(open) {
+  el.settingsPanel.hidden = !open;
+  el.mainView.hidden = open;
+  el.gearBtn.setAttribute("aria-expanded", String(open));
+
+  if (!open) return;
+
+  chrome.storage.local.get("abuse_api_key", (stored) => {
+    const key = stored && typeof stored.abuse_api_key === "string" ? stored.abuse_api_key : "";
+    el.apiKeyInput.value = key;
+    setSettingsStatus(key ? "Key saved on this device." : "No key saved yet.");
+  });
+  el.apiKeyInput.focus();
+}
+
+el.gearBtn.addEventListener("click", () => setSettingsOpen(el.settingsPanel.hidden));
 el.refreshBtn.addEventListener("click", () => runRefresh());
 el.copyBtn.addEventListener("click", copyIp);
 
+el.saveKeyBtn.addEventListener("click", async () => {
+  const key = el.apiKeyInput.value.trim();
+  if (!key) {
+    setSettingsStatus("Paste your AbuseIPDB API key first.", "error");
+    el.apiKeyInput.focus();
+    return;
+  }
+
+  if (!(await abuseHostAllowed())) {
+    setSettingsStatus(hostPermissionHint(), "error");
+    return;
+  }
+
+  el.saveKeyBtn.disabled = true;
+  el.forgetKeyBtn.disabled = true;
+  setSettingsStatus("Checking key…");
+
+  const response = await send({ type: "SET_ABUSE_KEY", key });
+
+  el.saveKeyBtn.disabled = false;
+  el.forgetKeyBtn.disabled = false;
+
+  if (response && response.ok) {
+    abuseHasKey = true;
+    if (response.entry && response.entry.ip === abuseIp) {
+      abuseEntry = response.entry;
+      renderAbuse();
+    } else if (abuseIp) {
+      loadAbuse(abuseIp);
+    }
+    setSettingsStatus("Saved. Each new IP is checked once.", "ok");
+    setTimeout(() => setSettingsOpen(false), 900);
+  } else if (response && response.transport) {
+    // The worker is asleep/restarting. Keep the key anyway so it is not lost;
+    // the next worker boot picks it up and validates it on the next lookup.
+    chrome.storage.local.set({ abuse_api_key: key }, () => {
+      abuseHasKey = true;
+      renderAbuse();
+      setSettingsStatus("Key saved. Reload the extension if the abuse row stays empty.", "ok");
+    });
+  } else {
+    setSettingsStatus(friendlyError(response && response.error), "error");
+  }
+});
+
+el.forgetKeyBtn.addEventListener("click", async () => {
+  const response = await send({ type: "CLEAR_ABUSE_KEY" });
+  if (response && response.transport) {
+    await new Promise((resolve) => chrome.storage.local.remove("abuse_api_key", resolve));
+  }
+  el.apiKeyInput.value = "";
+  abuseHasKey = false;
+  abuseEntry = null;
+  renderAbuse();
+  setSettingsStatus("Key removed. Reputation checks are off.", "ok");
+});
+
+el.recheckBtn.addEventListener("click", async () => {
+  el.recheckBtn.disabled = true;
+  setSettingsStatus("Re-checking the current IP…");
+  const response = await send({ type: "RECHECK_ABUSE" });
+  el.recheckBtn.disabled = false;
+
+  if (response && response.ok) {
+    if (response.entry && response.entry.ip === abuseIp) {
+      abuseEntry = response.entry;
+      renderAbuse();
+    }
+    setSettingsStatus("Reputation updated.", "ok");
+  } else {
+    const message = (response && response.error)
+      || (response && response.entry && response.entry.error && response.entry.error.message)
+      || "Re-check failed.";
+    setSettingsStatus(friendlyError(message), "error");
+  }
+});
+
 // Live pushes from the service worker (alarm tick, install, popup refresh).
 chrome.runtime.onMessage.addListener((message) => {
-  if (message && message.type === "STATE_UPDATED" && message.state) {
+  if (!message || typeof message.type !== "string") return undefined;
+
+  if (message.type === "ABUSE_UPDATED") {
+    if (!message.ip) {
+      abuseHasKey = false;
+      abuseEntry = null;
+      renderAbuse();
+      return undefined;
+    }
+    if (message.ip !== abuseIp) return undefined;
+    abuseHasKey = true;
+    abuseEntry = message.entry || null;
+    renderAbuse();
+    return undefined;
+  }
+
+  if (message.type === "STATE_UPDATED" && message.state) {
     const wasRefreshing = refreshing;
     // A push means the request already finished; don't leave the UI spinning.
     if (wasRefreshing) {
@@ -393,15 +631,36 @@ chrome.runtime.onMessage.addListener((message) => {
 
 // Backup channel: whatever the worker writes to storage is rendered too.
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area !== "local" || !changes.geo_cache) return;
-  const next = changes.geo_cache.newValue;
-  if (!next) return;
-  if (refreshing) {
-    refreshing = false;
-    setSpinning(false);
-    scheduleRefresh();
+  if (area !== "local") return;
+
+  if (changes.geo_cache) {
+    const next = changes.geo_cache.newValue;
+    if (!next) return;
+    if (refreshing) {
+      refreshing = false;
+      setSpinning(false);
+      scheduleRefresh();
+    }
+    render(next);
   }
-  render(next);
+
+  if (changes.abuse_api_key) {
+    const hasKey = Boolean(changes.abuse_api_key.newValue);
+    if (hasKey !== abuseHasKey) {
+      abuseHasKey = hasKey;
+      if (!hasKey) abuseEntry = null;
+      renderAbuse();
+    }
+  }
+
+  if (changes.abuse_cache) {
+    const cache = changes.abuse_cache.newValue || {};
+    const entry = abuseIp ? cache[abuseIp] || null : null;
+    if (entry !== abuseEntry) {
+      abuseEntry = entry;
+      renderAbuse();
+    }
+  }
 });
 
 // Relative timestamp refresh ("12s ago").

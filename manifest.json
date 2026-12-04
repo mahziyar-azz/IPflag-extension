@@ -2,13 +2,14 @@
   "manifest_version": 3,
   "name": "IPFlag",
   "short_name": "IPFlag",
-  "version": "1.1.0",
+  "version": "1.3.0",
   "description": "Live public IP plus country, city and timezone. The toolbar icon becomes your current country's flag.",
   "minimum_chrome_version": "120",
   "permissions": ["storage", "alarms"],
   "host_permissions": [
     "https://kameroapi.vercel.app/*",
-    "https://ipwho.is/*"
+    "https://ipwho.is/*",
+    "https://api.abuseipdb.com/*"
   ],
   "background": {
     "service_worker": "background.js"

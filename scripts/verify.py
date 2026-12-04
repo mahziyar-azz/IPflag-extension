@@ -88,6 +88,49 @@ for key, path in manifest.get("action", {}).get("default_icon", {}).items():
     check_file(rel(path), "action icon %s" % key)
 ok("action icons present")
 
+# ---------------------------------------------------------- firefox manifest
+ff_path = rel("manifest.firefox.json")
+if check_file(ff_path, "Firefox manifest"):
+    with open(ff_path) as fh:
+        ff = json.load(fh)
+
+    if ff.get("manifest_version") != 3:
+        fail("Firefox manifest_version must be 3")
+    else:
+        ok("Firefox manifest v3")
+
+    if ff.get("version") != manifest.get("version"):
+        fail("Firefox version %s != Chrome version %s" % (ff.get("version"), manifest.get("version")))
+    else:
+        ok("manifest versions match (%s)" % ff.get("version"))
+
+    ff_bg = ff.get("background", {})
+    if ff_bg.get("service_worker"):
+        fail("Firefox manifest must use background.scripts, not service_worker")
+    elif (ff_bg.get("scripts") or [])[-2:] != ["flags-list.js", "background.js"]:
+        fail("Firefox background.scripts must load flags-list.js then background.js")
+    else:
+        ok("Firefox background scripts: flags-list.js, background.js")
+
+    gecko = ff.get("browser_specific_settings", {}).get("gecko", {})
+    if not gecko.get("id"):
+        fail("Firefox manifest is missing browser_specific_settings.gecko.id")
+    else:
+        ok("Firefox add-on id: %s" % gecko["id"])
+
+    if "minimum_chrome_version" in ff:
+        fail("Firefox manifest should not set minimum_chrome_version")
+
+    if set(ff.get("permissions", [])) != perms:
+        fail("Firefox permissions differ from Chrome: %s" % sorted(ff.get("permissions", [])))
+    else:
+        ok("Firefox permissions match Chrome")
+
+    if ff.get("host_permissions", []) != hosts:
+        fail("Firefox host permissions differ from Chrome")
+    else:
+        ok("Firefox host permissions match Chrome")
+
 # Warning icon shown when every provider fails.
 for size in (16, 32):
     path = rel("assets", "icons", "warn%d.png" % size)
@@ -122,7 +165,7 @@ if sorted(index["codes"]) != codes:
 else:
     ok("flag index in sync (%d codes)" % len(codes))
 
-for size in (16, 32, 64):
+for size in (16, 32, 80, 160):
     folder = rel("assets", "flags", str(size))
     present = {f[:-4] for f in os.listdir(folder) if f.endswith(".png")}
     missing = [c for c in codes if c not in present]
@@ -137,24 +180,28 @@ for size in (16, 32, 64):
 # Transparency + exact canvas + aspect sanity on a sample.
 sample = ["hu", "us", "nl", "de", "ir", "ch", "np", "va", "jp", "br"]
 for code in sample:
-    for size in (16, 32, 64):
+    for size in (16, 32, 80, 160):
         path = rel("assets", "flags", str(size), code + ".png")
         if not os.path.isfile(path):
             continue
         with Image.open(path) as img:
-            if img.mode != "RGBA":
-                fail("%dx%d/%s.png is not RGBA" % (size, size, code))
+            if img.mode not in ("RGBA", "P"):
+                fail("%dx%d/%s.png has unexpected mode %s" % (size, size, code, img.mode))
             if img.size != (size, size):
                 fail("%dx%d/%s.png has wrong canvas %s" % (size, size, code, img.size))
-            bbox = img.getbbox()
+            rgba = img.convert("RGBA")
+            bbox = rgba.getbbox()
             if bbox is None:
                 fail("%dx%d/%s.png is empty" % (size, size, code))
             elif bbox[2] - bbox[0] < size * 0.5:
                 fail("%dx%d/%s.png content too small: %s" % (size, size, code, bbox))
-ok("sampled flags: RGBA, transparent canvas, aspect preserved")
+            alpha = rgba.getchannel("A")
+            if alpha.getpixel((0, 0)) != 0 and code not in ("ch", "va"):
+                fail("%dx%d/%s.png is not transparent outside the flag" % (size, size, code))
+ok("sampled flags: transparent canvas, aspect preserved")
 
 # ------------------------------------------------------- no runtime FlagCDN
-runtime_files = ["background.js", "popup.js", "popup.html", "popup.css", "manifest.json"]
+runtime_files = ["background.js", "popup.js", "popup.html", "popup.css", "manifest.json", "manifest.firefox.json"]
 for name in runtime_files:
     with open(rel(name), encoding="utf-8") as fh:
         body = fh.read()
@@ -172,6 +219,11 @@ if "setInterval" in worker_src:
     fail("background.js uses setInterval (must poll via chrome.alarms)")
 else:
     ok("background polls via chrome.alarms only")
+
+if "typeof importScripts" not in worker_src:
+    fail("background.js does not guard importScripts (Firefox has no importScripts)")
+else:
+    ok("background.js loads flags on both engines")
 
 # ------------------------------------------------------------------- syntax
 if subprocess.call(["which", "node"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0:
@@ -192,7 +244,7 @@ if errors:
 files = 0
 size = 0
 for dirpath, dirnames, filenames in os.walk(ROOT):
-    dirnames[:] = [d for d in dirnames if d not in (".git", ".flag-cache", "__pycache__")]
+    dirnames[:] = [d for d in dirnames if d not in (".git", "dist", ".flag-cache", "__pycache__")]
     if os.path.abspath(dirpath) == ROOT:
         filenames = [f for f in filenames if not f.endswith(".zip")]
     for f in filenames:

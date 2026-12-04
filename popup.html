@@ -10,15 +10,16 @@
   <main class="app" id="app" aria-busy="true">
 
     <header class="bar">
-      <div class="brand">
-        <img class="brand-icon" src="assets/icons/default32.png" alt="" width="18" height="18">
-        <span class="brand-name">IPFlag</span>
-      </div>
+      <span class="brand-name">IPFlag</span>
       <div class="bar-actions">
-        <span class="status" id="status" data-state="loading">
-          <span class="status-dot" aria-hidden="true"></span>
-          <span class="status-text" id="statusText">Connecting</span>
-        </span>
+        <button class="icon-btn" id="gearBtn" type="button" title="Settings" aria-label="Settings"
+                aria-expanded="false" aria-controls="settingsPanel">
+          <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
+            <circle cx="12" cy="12" r="3.1" fill="none" stroke="currentColor" stroke-width="2"/>
+            <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 8.94 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 8.94a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 8.96 4.6 1.7 1.7 0 0 0 10 3.04V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1.03 1.56 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87V10c.22.63.8 1.05 1.48 1.06H21a2 2 0 1 1 0 4h-.09A1.7 1.7 0 0 0 19.4 15Z"
+                  fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
         <button class="icon-btn" id="refreshBtn" type="button" title="Refresh now" aria-label="Refresh now">
           <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
             <path d="M20 11a8 8 0 1 0-2.34 6.34M20 5v6h-6" fill="none" stroke="currentColor"
@@ -28,56 +29,84 @@
       </div>
     </header>
 
-    <section class="card identity">
-      <div class="identity-head">
-        <img class="flag" id="flag" src="assets/icons/default32.png" alt="" width="36" height="36">
-        <div class="identity-copy">
-          <div class="country-name" id="countryName">Detecting location</div>
-          <div class="country-meta">
-            <span class="chip" id="countryCode">—</span>
-            <span class="sep" aria-hidden="true">·</span>
-            <span id="countryContinent">—</span>
-          </div>
-        </div>
+    <section class="settings" id="settingsPanel" aria-label="AbuseIPDB settings" hidden>
+      <h2 class="settings-title">AbuseIPDB</h2>
+      <p class="settings-note">
+        Add your own AbuseIPDB API key to see how many abuse reports an IP has.
+        The key stays on this device and lookups go straight to AbuseIPDB.
+      </p>
+
+      <label class="field-label" for="apiKeyInput">API key</label>
+      <input class="field-input" id="apiKeyInput" type="password" placeholder="Paste your API key"
+             autocomplete="off" spellcheck="false">
+
+      <p class="settings-status" id="settingsStatus" role="status"></p>
+
+      <div class="settings-actions">
+        <button class="btn-primary" id="saveKeyBtn" type="button">Save key</button>
+        <button class="btn-ghost" id="forgetKeyBtn" type="button">Remove</button>
+        <button class="btn-ghost" id="recheckBtn" type="button">Re-check</button>
       </div>
 
-      <div class="ip-row">
-        <div class="ip-wrap">
-          <span class="ip-label">Public IP</span>
-          <div class="ip" id="ip">—</div>
+      <p class="settings-hint">
+        Free key at <a href="https://www.abuseipdb.com/api" target="_blank" rel="noopener noreferrer">abuseipdb.com/api</a>.
+        Each IP is checked once; repeat refreshes reuse the cached result until the IP changes.
+      </p>
+    </section>
+
+    <div id="mainView">
+
+    <section class="hero">
+      <img class="flag" id="flag" src="assets/icons/default32.png" alt="" width="80" height="80">
+      <h1 class="country-name" id="countryName">Detecting location</h1>
+      <p class="country-meta">
+        <span class="code" id="countryCode">—</span>
+        <span class="dot" aria-hidden="true">·</span>
+        <span id="countryContinent">—</span>
+      </p>
+
+      <div class="ip-block">
+        <span class="ip-label">Public IP</span>
+        <div class="ip-line">
+          <span class="ip" id="ip">—</span>
+          <button class="copy-btn" id="copyBtn" type="button" title="Copy IP address" aria-label="Copy IP address">
+            <svg class="copy-icon" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true">
+              <rect x="9" y="9" width="11" height="11" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/>
+              <path d="M5 15V6.5A2.5 2.5 0 0 1 7.5 4H15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+            </svg>
+            <svg class="check-icon" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true">
+              <path d="m4.5 12.5 5 5 10-11" fill="none" stroke="currentColor" stroke-width="2.4"
+                    stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <span class="copy-text" id="copyText">Copy</span>
+          </button>
         </div>
-        <button class="copy-btn" id="copyBtn" type="button" title="Copy IP address" aria-label="Copy IP address">
-          <svg class="copy-icon" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
-            <rect x="9" y="9" width="11" height="11" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/>
-            <path d="M5 15V6.5A2.5 2.5 0 0 1 7.5 4H15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-          </svg>
-          <svg class="check-icon" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
-            <path d="m4.5 12.5 5 5 10-11" fill="none" stroke="currentColor" stroke-width="2.4"
-                  stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
-          <span class="copy-text" id="copyText">Copy</span>
-        </button>
       </div>
     </section>
 
     <p class="banner" id="banner" role="status" hidden></p>
 
-    <section class="card details" aria-label="Location details">
-      <dl class="grid">
-        <div class="row"><dt>City</dt><dd id="city">—</dd></div>
-        <div class="row"><dt>Region</dt><dd id="region">—</dd></div>
-        <div class="row"><dt>Continent</dt><dd id="continent">—</dd></div>
-        <div class="row"><dt>Timezone</dt><dd id="timezone">—</dd></div>
-        <div class="row"><dt>Coordinates</dt><dd id="coords">—</dd></div>
-        <div class="row"><dt>Postal code</dt><dd id="postal">—</dd></div>
-        <div class="row"><dt>API region</dt><dd id="apiRegion">—</dd></div>
-      </dl>
-    </section>
+    <hr class="rule">
+
+    <dl class="details" aria-label="Location details">
+      <div class="row"><dt>City</dt><dd id="city">—</dd></div>
+      <div class="row"><dt>Region</dt><dd id="region">—</dd></div>
+      <div class="row"><dt>Continent</dt><dd id="continent">—</dd></div>
+      <div class="row"><dt>Timezone</dt><dd id="timezone">—</dd></div>
+      <div class="row"><dt>Coordinates</dt><dd id="coords">—</dd></div>
+      <div class="row"><dt>Postal code</dt><dd id="postal">—</dd></div>
+      <div class="row abuse-row">
+        <dt>Abuse reports</dt>
+        <dd id="abuse" class="is-placeholder">—</dd>
+      </div>
+      <div class="row"><dt>API region</dt><dd id="apiRegion">—</dd></div>
+    </dl>
 
     <footer class="foot">
       <span class="updated" id="updated">Never updated</span>
-      <span class="cadence" id="cadence">auto 30s</span>
     </footer>
+
+    </div>
 
   </main>
 

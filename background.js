@@ -1,5 +1,8 @@
 /*
- * IPFlag — background service worker (Manifest V3)
+ * IPFlag — background script (Manifest V3)
+ *
+ * Chrome runs this as a service worker, Firefox as an event page. Both use
+ * the same file: only the flag-list loading and the alarm period differ.
  *
  * Owns every network request and every toolbar icon change. The popup only
  * asks this worker for state, so a single-flight guard here is enough to
@@ -9,12 +12,29 @@
 
 "use strict";
 
-importScripts("flags-list.js");
+// Chrome's service worker loads the flag list with importScripts(). Firefox
+// lists flags-list.js before this file in background.scripts, so it is already
+// present and the guard skips the call (importScripts does not exist there).
+if (typeof SUPPORTED_FLAGS === "undefined" && typeof importScripts === "function") {
+  importScripts("flags-list.js");
+}
+
+const IS_FIREFOX = typeof browser !== "undefined" && Boolean(browser.runtime);
 
 const ALARM_NAME = "geo-poll";
-const POLL_MINUTES = 0.5; // 30 s — Chrome's minimum alarm period (Chrome 120+)
+// Chrome's floor is 30 s. Firefox clamps alarm periods below one minute.
+const POLL_MINUTES = IS_FIREFOX ? 1 : 0.5;
 const REQUEST_TIMEOUT_MS = 6000; // per provider, so worst case is 12 s
 const CACHE_KEY = "geo_cache";
+
+/* AbuseIPDB reputation check (optional, user-supplied key). */
+const ABUSE_KEY_STORAGE = "abuse_api_key";
+const ABUSE_CACHE_KEY = "abuse_cache";
+const ABUSE_TIMEOUT_MS = 8000;
+const ABUSE_MAX_AGE_DAYS = 90;
+const ABUSE_CACHE_LIMIT = 60;
+const ABUSE_ERROR_TTL_MS = 2 * 60 * 1000;      // retry ordinary failures after 2 min
+const ABUSE_RATE_LIMIT_TTL_MS = 10 * 60 * 1000; // don't hammer a 429
 
 const DEFAULT_ICON = {
   16: "assets/icons/default16.png",
@@ -145,6 +165,145 @@ async function fetchGeo() {
   throw error;
 }
 
+/* ------------------------------------------------------ abuse reputation */
+
+let abuseInFlightIp = null;
+
+async function getAbuseKey() {
+  const stored = await chrome.storage.local.get(ABUSE_KEY_STORAGE);
+  const key = stored[ABUSE_KEY_STORAGE];
+  return typeof key === "string" ? key.trim() : "";
+}
+
+async function readAbuseCache() {
+  const stored = await chrome.storage.local.get(ABUSE_CACHE_KEY);
+  const cache = stored[ABUSE_CACHE_KEY];
+  return cache && typeof cache === "object" && !Array.isArray(cache) ? cache : {};
+}
+
+/** A cached hit is reused forever; only a failed lookup expires and retries. */
+function abuseEntryFresh(entry) {
+  if (!entry || typeof entry !== "object") return false;
+  if (!entry.error) return true;
+  const ttl = entry.error.status === 429 ? ABUSE_RATE_LIMIT_TTL_MS : ABUSE_ERROR_TTL_MS;
+  return Date.now() - (entry.fetchedAt || 0) < ttl;
+}
+
+async function fetchAbuse(ip, key) {
+  const url = new URL("https://api.abuseipdb.com/api/v2/check");
+  url.searchParams.set("ipAddress", ip);
+  url.searchParams.set("maxAgeInDays", String(ABUSE_MAX_AGE_DAYS));
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ABUSE_TIMEOUT_MS);
+  try {
+    const response = await fetch(url.toString(), {
+      signal: controller.signal,
+      cache: "no-store",
+      headers: { Key: key, Accept: "application/json" },
+    });
+
+    if (!response.ok) {
+      const message = response.status === 401
+        ? "Invalid API key"
+        : response.status === 429
+          ? "Daily limit reached"
+          : "AbuseIPDB responded " + response.status;
+      const error = new Error(message);
+      error.status = response.status;
+      throw error;
+    }
+
+    const json = await response.json();
+    const data = json && json.data;
+    if (!data || typeof data !== "object") throw new Error("Malformed AbuseIPDB response");
+
+    return {
+      ip,
+      totalReports: Number(data.totalReports) || 0,
+      abuseConfidenceScore: Number(data.abuseConfidenceScore) || 0,
+      numDistinctUsers: Number(data.numDistinctUsers) || 0,
+      lastReportedAt: data.lastReportedAt || null,
+      isWhitelisted: Boolean(data.isWhitelisted),
+      isTor: Boolean(data.isTor),
+      countryCode: data.countryCode || null,
+      usageType: data.usageType || null,
+      isp: data.isp || null,
+      fetchedAt: Date.now(),
+      error: null,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function saveAbuseEntry(ip, entry) {
+  const cache = await readAbuseCache();
+  cache[ip] = entry;
+
+  // Keep the cache bounded; oldest lookups are dropped first.
+  const ips = Object.keys(cache);
+  if (ips.length > ABUSE_CACHE_LIMIT) {
+    ips.sort((a, b) => (cache[a].fetchedAt || 0) - (cache[b].fetchedAt || 0))
+      .slice(0, ips.length - ABUSE_CACHE_LIMIT)
+      .forEach((old) => { delete cache[old]; });
+  }
+
+  await chrome.storage.local.set({ [ABUSE_CACHE_KEY]: cache });
+  return cache;
+}
+
+/**
+ * Look up an IP at most once. The 15 s popup refresh and the 30 s alarm both
+ * land here with the same address; only the first one does any network work.
+ */
+async function checkAbuseIfNeeded(ip, { force = false, keyOverride = null, silent = false } = {}) {
+  if (!ip || typeof ip !== "string") return null;
+
+  const key = keyOverride || await getAbuseKey();
+  if (!key) return null; // feature off until the user saves a key
+
+  const cache = await readAbuseCache();
+  const existing = cache[ip];
+  if (!force && existing && abuseEntryFresh(existing)) {
+    console.debug("[ipflag] abuse: cached", ip);
+    return existing;
+  }
+  if (abuseInFlightIp === ip) {
+    console.debug("[ipflag] abuse: already checking", ip);
+    return existing || null;
+  }
+
+  abuseInFlightIp = ip;
+  console.debug("[ipflag] abuse: fetching", ip);
+  let entry;
+  try {
+    entry = await fetchAbuse(ip, key);
+  } catch (err) {
+    const message = describeError(err);
+    entry = {
+      ...(existing && !existing.error ? existing : {}),
+      ip,
+      fetchedAt: Date.now(),
+      error: { message, status: err && err.status ? err.status : 0 },
+    };
+  } finally {
+    abuseInFlightIp = null;
+  }
+
+  if (entry.ip !== ip) entry.ip = ip;
+  if (silent) return entry; // validation probe: caller decides what to keep
+
+  const nextCache = await saveAbuseEntry(ip, entry);
+  broadcast({ type: "ABUSE_UPDATED", ip, entry, cache: nextCache });
+  return entry;
+}
+
+async function currentIp() {
+  const state = await readState();
+  return state && state.data ? state.data.ip : "";
+}
+
 /* ------------------------------------------------------- single-flight job */
 
 let inFlight = null;
@@ -171,6 +330,8 @@ async function runRefresh(reason) {
     await writeState(state);
     await applyIcon(data.country);
     broadcast({ type: "STATE_UPDATED", state, reason });
+    // Checked at most once per IP — the cache makes repeat refreshes free.
+    checkAbuseIfNeeded(data.ip).catch(() => {});
     return state;
   } catch (err) {
     const state = {
@@ -191,8 +352,14 @@ async function runRefresh(reason) {
 }
 
 function broadcast(payload) {
-  // No receiver (popup closed) is normal — swallow the rejection.
-  chrome.runtime.sendMessage(payload).catch(() => {});
+  // No receiver (popup closed) is normal — swallow the rejection. Firefox
+  // returns a promise from the chrome.* namespace too, Chrome since MV3.
+  try {
+    const pending = chrome.runtime.sendMessage(payload);
+    if (pending && typeof pending.catch === "function") pending.catch(() => {});
+  } catch (_) {
+    /* no listener on the other side */
+  }
 }
 
 /* ------------------------------------------------------------- toolbar icon */
@@ -293,25 +460,100 @@ chrome.runtime.onStartup.addListener(() => {
 /* ----------------------------------------------------------------- messages */
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-  if (!message || typeof message.type !== "string") return undefined;
-
-  if (message.type === "GET_STATE") {
+  // Every message must get a reply. If a handler throws (or the message type is
+  // unknown because the popup and worker are out of sync), reply with an error
+  // instead of letting Chrome close the port.
+  const handle = (task) => {
     (async () => {
-      const state = await readState();
-      sendResponse({ ok: true, state, refreshing: Boolean(inFlight) });
+      try {
+        const response = await task();
+        sendResponse(response === undefined ? { ok: true } : response);
+      } catch (err) {
+        console.warn("[ipflag] message failed", message && message.type, err);
+        sendResponse({ ok: false, error: describeError(err) });
+      }
     })();
     return true; // keep the channel open for the async reply
+  };
+
+  if (!message || typeof message.type !== "string") {
+    sendResponse({ ok: false, error: "Malformed message" });
+    return undefined;
   }
 
-  if (message.type === "REFRESH") {
-    (async () => {
-      const state = await refresh("popup");
-      sendResponse({ ok: !state.error, state });
-    })();
-    return true;
-  }
+  switch (message.type) {
+    case "GET_STATE":
+      return handle(async () => {
+        const state = await readState();
+        return { ok: true, state, refreshing: Boolean(inFlight) };
+      });
 
-  return undefined;
+    case "REFRESH":
+      return handle(async () => {
+        const state = await refresh("popup");
+        return { ok: !state.error, state };
+      });
+
+    case "GET_ABUSE":
+      return handle(async () => {
+        const ip = typeof message.ip === "string" && message.ip
+          ? message.ip
+          : await currentIp();
+        const hasKey = Boolean(await getAbuseKey());
+        const cache = await readAbuseCache();
+        const entry = ip ? cache[ip] || null : null;
+        if (hasKey && ip) checkAbuseIfNeeded(ip).catch(() => {});
+        return { ok: true, ip, hasKey, entry, cache };
+      });
+
+    case "SET_ABUSE_KEY":
+      return handle(async () => {
+        const key = typeof message.key === "string" ? message.key.trim() : "";
+        if (!key) return { ok: false, error: "Enter an API key first" };
+
+        // Validate against the current IP before storing, so a bad key is not kept.
+        const ip = await currentIp();
+        const entry = ip
+          ? await checkAbuseIfNeeded(ip, { force: true, keyOverride: key, silent: true })
+          : null;
+
+        if (entry && entry.error && entry.error.status === 401) {
+          return { ok: false, error: entry.error.message };
+        }
+
+        await chrome.storage.local.set({ [ABUSE_KEY_STORAGE]: key });
+
+        if (ip && entry) {
+          const cache = await saveAbuseEntry(ip, entry);
+          broadcast({ type: "ABUSE_UPDATED", ip, entry, cache });
+        }
+        return { ok: true, entry };
+      });
+
+    case "CLEAR_ABUSE_KEY":
+      return handle(async () => {
+        await chrome.storage.local.remove(ABUSE_KEY_STORAGE);
+        await chrome.storage.local.set({ [ABUSE_CACHE_KEY]: {} });
+        broadcast({ type: "ABUSE_UPDATED", ip: null, entry: null, cache: {} });
+        return { ok: true };
+      });
+
+    case "RECHECK_ABUSE":
+      return handle(async () => {
+        const key = await getAbuseKey();
+        if (!key) return { ok: false, error: "Add an API key first" };
+        const ip = await currentIp();
+        const entry = ip ? await checkAbuseIfNeeded(ip, { force: true }) : null;
+        return { ok: Boolean(entry && !entry.error), ip, entry };
+      });
+
+    default:
+      sendResponse({
+        ok: false,
+        error: "Unknown message '" + message.type + "'. Reload the extension and try again.",
+      });
+      return undefined;
+  }
 });
 
 /* ------------------------------------------------------------------ startup */
@@ -329,4 +571,5 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   // Fetch immediately on first run, or whenever the cache has gone stale.
   const age = Date.now() - state.updatedAt;
   if (!state.data || age > POLL_MINUTES * 60 * 1000) refresh("boot");
+  else if (state.data.ip) checkAbuseIfNeeded(state.data.ip).catch(() => {});
 })();

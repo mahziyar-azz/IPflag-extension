@@ -1,41 +1,51 @@
 # IPFlag
 
-A tiny Manifest V3 Chrome extension that shows your **live public IP + geolocation** and
+A tiny Manifest V3 extension for **Chrome and Firefox** that shows your **live public IP + geolocation** and
 replaces its toolbar icon with **your current country's flag**.
 
 No frameworks. No build step. No runtime dependencies. Every flag is a local PNG, so the
 only thing that needs the network is the geolocation API itself.
 
 ```
-┌──────────────────────────────┐
-│ ● IPFlag              Live ⟳ │
-│ ┌──────────────────────────┐ │
-│ │ 🇭🇺  Hungary              │ │
-│ │     HU · Europe          │ │
-│ │ ──────────────────────── │ │
-│ │ PUBLIC IP      [ Copy ]  │ │
-│ │ 187.13.29.15             │ │
-│ └──────────────────────────┘ │
-│  City          Budapest      │
-│  Region        BU            │
-│  Continent     EU            │
-│  Timezone      Europe/…      │
-│  Coordinates   47.49, 19.04  │
-│  Postal code   1007          │
-│  API region    lhr1          │
-│  Updated 3s ago · 11:31:15   │
-└──────────────────────────────┘
+┌──────────────────────────────────┐
+│ IPFlag                       ⟳   │
+│                                  │
+│               🇬🇧                │
+│          United Kingdom          │
+│            GB · Europe           │
+│                                  │
+│            PUBLIC IP             │
+│         194.35.235.218  Copy     │
+│                                  │
+│ ──────────────────────────────── │
+│  City                      London│
+│  Region                      ENG │
+│  Continent                    EU │
+│  Timezone   Europe/London · 10:27│
+│  Coordinates   51.50853, -0.12574│
+│  Postal code                WC2N │
+│  API region                  lhr1│
+│                                  │
+│      Updated 3s ago · 10:27      │
+└──────────────────────────────────┘
+
+Deliberately quiet: one centred flag + IP block, one hairline divider, then plain
+label/value rows. No cards, no borders, no status badge — the toolbar icon *is* the
+status (flag = live, warning triangle = both APIs unreachable).
 ```
 
 A real render is in [`docs/screenshot.png`](docs/screenshot.png).
 
-Built with **plain JavaScript (ES2022)** — one MV3 service worker, one popup, zero
-dependencies. The Python in `scripts/` is build tooling only (flag rendering, icon
+Built with **plain JavaScript (ES2022)** — one background script, one popup, zero
+dependencies. The same source runs as a Chrome service worker and a Firefox event
+page. The Python in `scripts/` is build tooling only (flag rendering, icon
 generation, verification, packaging); it never runs inside the extension.
 
 ---
 
 ## Install (30 seconds)
+
+### Chrome
 
 1. Download `ipflag.zip` and **extract** it. You get an `ipflag/` folder.
 2. Open `chrome://extensions/` in Chrome.
@@ -50,6 +60,24 @@ Requires **Chrome 120 or newer** — that is the release where `chrome.alarms` g
 > The folder you select must be the one *containing* `manifest.json`. If Chrome complains
 > "Manifest file is missing or unreadable", you selected the ZIP or the parent folder.
 
+### Firefox
+
+1. Build the Firefox copy: `python3 scripts/build.py firefox`
+   (or use the generated `ipflag-firefox.zip`).
+2. Open `about:debugging#/runtime/this-firefox`.
+3. Click **Load Temporary Add-on…** and select `dist/firefox/manifest.json`
+   (or the `ipflag-firefox.zip` file).
+4. Pin IPFlag from the extensions (puzzle-piece) menu.
+
+Requires **Firefox 140 or newer**. A temporary add-on is removed when Firefox
+restarts. For a permanent install, sign the ZIP through
+[addons.mozilla.org](https://addons.mozilla.org/developers/) or use a development
+profile with signature checks disabled.
+
+> Firefox grants the declared host permissions at install time and lets you revoke
+> them per site. If the abuse row says *Unavailable*, open `about:addons` → IPFlag →
+> **Permissions** and allow `api.abuseipdb.com`.
+
 ---
 
 ## What it does
@@ -58,10 +86,11 @@ Requires **Chrome 120 or newer** — that is the release where `chrome.alarms` g
 |---|---|
 | Live IP + geolocation | `https://kameroapi.vercel.app/api/geo`, auto-fallback to `https://ipwho.is/` |
 | Toolbar icon = country flag | `chrome.action.setIcon()` with local PNGs |
-| Background refresh | every **30 s** via `chrome.alarms` (never `setInterval`) |
+| Background refresh | every **30 s** in Chrome / **60 s** in Firefox via `chrome.alarms` (never `setInterval`) |
 | Popup refresh | every **15 s** while the popup is open |
+| AbuseIPDB reputation (optional) | bring your own API key; each IP is looked up **once**, repeat refreshes reuse the cached report |
 | Manual refresh | ⟳ button in the header |
-| Overlap protection | single-flight guard in the service worker — concurrent callers share one request |
+| Overlap protection | single-flight guard in the background script — concurrent callers share one request |
 | Timeout | 9 s `AbortController` per request |
 | Both APIs down | toolbar icon becomes a yellow/red warning triangle instead of the flag |
 | Offline behaviour | last good payload is served from `chrome.storage.local` with an "Offline" badge |
@@ -71,7 +100,8 @@ Requires **Chrome 120 or newer** — that is the release where `chrome.alarms` g
 
 Public IP (largest element), country name + flag, ISO 3166-1 alpha-2 code, city,
 country region, continent code, timezone (with the current local time there),
-coordinates, postal code, and the API's serving region.
+coordinates, postal code, abuse report count + confidence score (when a key is
+configured), and the API's serving region.
 
 Country names come from `Intl.DisplayNames` — no hard-coded name table, no extra bytes.
 Coordinates link to OpenStreetMap. The IP has a one-click copy button.
@@ -82,8 +112,8 @@ Coordinates link to OpenStreetMap. The IP has a one-click copy button.
 
 ```
                     ┌─────────────────────────────────────┐
-chrome.alarms ─────▶│ background.js  (service worker)     │
- every 30 s         │  • single owner of fetch()          │
+chrome.alarms ─────▶│ background.js  (worker / event page)│
+ 30 s / 60 s         │  • single owner of fetch()          │
                     │  • single-flight overlap guard      │
  popup ────────────▶│  • cache  → chrome.storage.local    │
  open / 15 s / ⟳    │  • icon   → chrome.action.setIcon() │
@@ -148,6 +178,27 @@ warning icon in the toolbar + "Offline" in the popup
 * Expect a *different* IP from the two services — they are reached over different routes,
   so each sees the egress IP closest to it. That is a property of the network, not a bug.
 
+---
+
+## AbuseIPDB reputation (optional)
+
+The gear button in the header opens settings where you can paste your own
+[AbuseIPDB](https://www.abuseipdb.com/api) API key. When a key is saved, the
+"Abuse reports" row shows the total report count and the abuse confidence score
+for the current IP.
+
+* **One lookup per IP.** The background script keeps a per-IP cache in
+  `chrome.storage.local`. The 15 s popup refresh and the background alarm both ask
+  for the current IP; if that IP was already checked, no AbuseIPDB request is made.
+  A new IP triggers exactly one lookup.
+* Failed lookups are retried after 2 minutes (10 minutes for HTTP 429), so a
+  temporary network error does not leave the row stuck forever.
+* The key is sent only to `api.abuseipdb.com` via the extension background script
+  (host permission), never to the geolocation providers. It is stored on this
+  device in `chrome.storage.local` and is never logged or appended to URLs.
+* Free keys allow 1,000 `/check` calls per day; the per-IP cache keeps normal use
+  far below that. The **Re-check** button forces a fresh lookup for the current IP.
+
 ## Flags
 
 All flags come from [FlagCDN](https://flagcdn.com) `w80` masters and are baked into the
@@ -160,12 +211,12 @@ python3 scripts/download-flags.py     # requires Pillow
 For each of the 249 ISO 3166-1 alpha-2 codes the script:
 
 1. downloads the 80 px-wide source (cached in `scripts/.flag-cache/`),
-2. scales it to fit a 16×16, 32×32 and 64×64 **transparent canvas**, preserving the
+2. scales it to fit 16×16, 32×32, 80×80 and 160×160 **transparent canvases**, preserving the
    original aspect ratio (a 4:3 flag becomes 16×12 centred in a 16×16 image),
-3. writes optimised PNGs to `assets/flags/{16,32,64}/`,
+3. writes optimised PNGs to `assets/flags/{16,32,80,160}/`,
 4. regenerates `flags-list.js` — the synchronous code list the worker and popup use.
 
-The 16/32 sets feed the toolbar icon; 64 is served to the popup via `srcset` for HiDPI
+The 16/32 sets feed the toolbar icon; 80/160 feed the popup hero via `srcset` (160 = 2× DPR)
 screens. 747 PNGs, ~590 KB total.
 
 Excluded from the set: `eu`, `un`, `zz`, `xk` — not ISO 3166-1 alpha-2 country codes and
@@ -180,8 +231,9 @@ never returned by the API.
 
 ```
 ipflag/
-├── manifest.json              MV3 manifest (storage + alarms only)
-├── background.js              service worker: fetch, cache, alarm, icon
+├── manifest.json              MV3 manifest for Chrome (service worker)
+├── manifest.firefox.json      MV3 manifest for Firefox (event page + gecko id)
+├── background.js              background: fetch, cache, alarm, icon
 ├── flags-list.js              generated: 249 supported country codes
 ├── popup.html / .css / .js    the UI (vanilla)
 ├── assets/
@@ -189,13 +241,15 @@ ipflag/
 │   └── flags/
 │       ├── 16/  249 PNGs      toolbar
 │       ├── 32/  249 PNGs      toolbar (2x displays)
-│       ├── 64/  249 PNGs      popup (srcset 2x)
+│       ├── 80/  249 PNGs      popup hero
+│       └── 160/ 249 PNGs      popup hero (srcset 2x)
 │       └── index.json         asset index + source metadata
 ├── scripts/
 │   ├── download-flags.py      FlagCDN → local PNG pipeline
 │   ├── make-icons.py          default icon generator
 │   ├── verify.py              pre-flight checks
-│   └── package.sh             builds the release ZIP
+│   ├── build.py               dist/chrome + dist/firefox + both ZIPs
+│   └── package.sh             wrapper around build.py
 ├── docs/screenshot.png
 ├── LICENSE                    MIT
 └── README.md
@@ -208,22 +262,28 @@ ipflag/
 | Permission | Why |
 |---|---|
 | `storage` | cache the last good payload |
-| `alarms` | 30 s background polling that survives service-worker suspension |
+| `alarms` | background polling that survives background suspension (30 s Chrome, 60 s Firefox) |
 | `host_permissions: https://kameroapi.vercel.app/*` | primary geolocation endpoint |
 | `host_permissions: https://ipwho.is/*` | fallback endpoint, only used when the primary fails |
+| `host_permissions: https://api.abuseipdb.com/*` | optional abuse-reputation check, only when you save your own API key |
 
 No `tabs`, no `scripting`, no content scripts, no `<all_urls>`, no remote code. The
 extension does not read or modify any page you visit.
+
+Firefox treats host permissions as revocable per site. They are granted by the install
+prompt; if one is revoked, the popup says which site to re-enable in `about:addons`.
 
 ---
 
 ## Development
 
 ```bash
-python3 scripts/verify.py        # manifest, assets, flag sync, syntax, no-FlagCDN
+python3 scripts/verify.py        # manifests, assets, flag sync, syntax, no-FlagCDN
 python3 scripts/download-flags.py --force   # re-download every flag
 python3 scripts/make-icons.py              # regenerate default icons
-bash scripts/package.sh                    # build ipflag.zip
+python3 scripts/build.py                   # dist/chrome + dist/firefox + both ZIPs
+python3 scripts/build.py firefox           # just the Firefox build
+bash scripts/package.sh                    # both release ZIPs
 ```
 
 `verify.py` fails the build if a single flag PNG is missing, if `flags-list.js` drifts
@@ -240,33 +300,47 @@ the popup explains why. The flag returns on the next successful poll.
 **The icon stays a globe.** No data yet or the API is unreachable — open the popup to see
 the reason. A country the API returns that is not in the set also falls back to the globe.
 
-**No alarm / no 30 s refresh.** `chrome://extensions` → the extension's *Service worker*
-link shows the console. `chrome.alarms.getAll()` should list `geo-poll` with a 0.5-minute
-period. Alarms are cleared if the extension is reloaded; it re-arms itself on install and
-startup.
+**No alarm / no background refresh.** In Chrome, `chrome://extensions` → the
+extension's *Service worker* link opens the console, and `chrome.alarms.getAll()`
+should list `geo-poll` with a 0.5-minute period. In Firefox, use
+`about:debugging#/runtime/this-firefox` → **Inspect**; the period is 1 minute because
+Firefox clamps shorter alarm periods. Alarms are cleared when the extension reloads;
+it re-arms itself on install and startup.
+
+**Firefox removed the extension after a restart.** Temporary add-ons only live for the
+session. Load it again from `about:debugging`, or sign the ZIP for a permanent install.
+
+**Firefox says the abuse lookup is unavailable.** The host permission was revoked.
+Open `about:addons` → IPFlag → **Permissions** and allow `api.abuseipdb.com`.
 
 **"Offline" but the network is fine.** The endpoint is down or blocked. The popup keeps
 showing the last good values and the banner names the error; it retries on the next tick.
 
 **Popup shows nothing after an update.** Reload the extension in `chrome://extensions`
-(the circular arrow on the card) whenever you edit `manifest.json`.
+(the circular arrow on the card) or in `about:debugging` whenever you edit
+`manifest.json` or the background script.
 
 **Want a different API?** Edit the `PROVIDERS` array in `background.js` (add a `url` and a
 `map(json)` that returns the normalised shape) and add the matching `host_permissions`
-entry in `manifest.json`. Or drop the primary entirely and keep one entry. Nothing else assumes a shape beyond
+entry in `manifest.json` and `manifest.firefox.json`. Or drop the primary entirely and
+keep one entry. Nothing else assumes a shape beyond
 `{ ip, city, country, countryRegion, continent, latitude, longitude, timezone, postalCode, region }`.
 
 ---
 
 ## Notes
 
-* `setInterval` is deliberately absent from `background.js` — MV3 service workers are
-  killed after ~30 s idle, so only `chrome.alarms` can drive reliable polling.
+* `setInterval` is deliberately absent from `background.js` — Chrome suspends MV3
+  service workers after ~30 s idle and Firefox unloads event pages, so only
+  `chrome.alarms` can drive reliable polling.
 * `chrome.storage.local` (not `sync`) is used: this is device-local network state, and
   sync has a much smaller quota.
+* One source tree, two manifests: Chrome runs `background.js` as a service worker,
+  Firefox as an event page with `flags-list.js` loaded first. `background.js` detects
+  the engine to pick the alarm period and skips `importScripts` where it is absent.
 * The popup is 360 px wide and ~475 px tall, adapts to light/dark via
   `prefers-color-scheme`, honours `prefers-reduced-motion`, and has no horizontal overflow
-  at any zoom (verified in Chrome).
+  at any zoom (verified in Chrome and Firefox).
 
 ---
 
