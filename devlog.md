@@ -15,3 +15,4 @@
 [2026-12-04 16:09] - documented firefox install and differences
 [2026-12-04 16:09] - set version to 1.0
 [2026-12-04 16:36] - renamed version to 1.0 everywhere
+[2026-12-04 16:38] - trimmed readme license line

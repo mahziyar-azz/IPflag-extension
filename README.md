@@ -346,7 +346,7 @@ keep one entry. Nothing else assumes a shape beyond
 
 ## License
 
-MIT — see [`LICENSE`](LICENSE). Do whatever you like with it; attribution is enough.
+MIT — see [`LICENSE`](LICENSE).
 
 The flag artwork is fetched from [FlagCDN](https://flagcdn.com) (public domain flags,
 MIT-licensed project) and embedded as PNGs in `assets/flags/`. The geolocation data
