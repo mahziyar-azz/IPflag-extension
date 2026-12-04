@@ -30,6 +30,8 @@ npm-debug.log*
 # ---- local notes -----------------------------------------------------------
 # AbuseIPDB API v2 — Integration Guide for AI Agents (internal reference only)
 abuseipdb-api-integration-guide.md
+# local change log, kept out of the published repo
+devlog.md
 
 # ---- local secrets (none are used by this project, kept as a guard) ---------
 .env
