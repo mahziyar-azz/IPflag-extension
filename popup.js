@@ -529,6 +529,25 @@ el.saveKeyBtn.addEventListener("click", async () => {
     return;
   }
 
+  // Firefox: the key is declared as optional data collection in the manifest, so
+  // it needs an explicit grant before it is stored or transmitted. Ask here, in
+  // the click handler, and before any other await so this stays a user gesture.
+  if (IS_FIREFOX) {
+    let granted = false;
+    try {
+      granted = await browser.permissions.request({
+        data_collection: ["authenticationInfo"],
+      });
+    } catch (err) {
+      setSettingsStatus("Could not request permission: " + (err && err.message ? err.message : "unknown error"), "error");
+      return;
+    }
+    if (!granted) {
+      setSettingsStatus("Without this permission IPFlag cannot send your key to AbuseIPDB.", "error");
+      return;
+    }
+  }
+
   if (!(await abuseHostAllowed())) {
     setSettingsStatus(hostPermissionHint(), "error");
     return;
