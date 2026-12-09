@@ -1,3 +1,5 @@
+[![Get the Add-on](assets/get-addon.webp)](https://addons.mozilla.org/en-US/firefox/addon/ipflag/)
+
 # IPFlag
 
 A tiny Manifest V3 extension for **Chrome and Firefox** that shows your **live public IP + geolocation** and
