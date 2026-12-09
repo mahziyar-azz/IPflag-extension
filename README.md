@@ -8,35 +8,15 @@ replaces its toolbar icon with **your current country's flag**.
 No frameworks. No build step. No runtime dependencies. Every flag is a local PNG, so the
 only thing that needs the network is the geolocation API itself.
 
-```
-┌──────────────────────────────────┐
-│ IPFlag                       ⟳   │
-│                                  │
-│               🇬🇧                │
-│          United Kingdom          │
-│            GB · Europe           │
-│                                  │
-│            PUBLIC IP             │
-│         194.35.235.218  Copy     │
-│                                  │
-│ ──────────────────────────────── │
-│  City                      London│
-│  Region                      ENG │
-│  Continent                    EU │
-│  Timezone   Europe/London · 10:27│
-│  Coordinates   51.50853, -0.12574│
-│  Postal code                WC2N │
-│  API region                  lhr1│
-│                                  │
-│      Updated 3s ago · 10:27      │
-└──────────────────────────────────┘
+<p align="center">
+  <img src="docs/screenshot.png" alt="IPFlag popup in Chrome, light theme" width="250">
+  &nbsp;&nbsp;
+  <img src="docs/screenshot-firefox.jpg" alt="IPFlag popup in Firefox, dark theme" width="250">
+</p>
 
 Deliberately quiet: one centred flag + IP block, one hairline divider, then plain
 label/value rows. No cards, no borders, no status badge — the toolbar icon *is* the
 status (flag = live, warning triangle = both APIs unreachable).
-```
-
-A real render is in [`docs/screenshot.png`](docs/screenshot.png).
 
 Built with **plain JavaScript (ES2022)** — one background script, one popup, zero
 dependencies. The same source runs as a Chrome service worker and a Firefox event
@@ -252,7 +232,9 @@ ipflag/
 │   ├── verify.py              pre-flight checks
 │   ├── build.py               dist/chrome + dist/firefox + both ZIPs
 │   └── package.sh             wrapper around build.py
-├── docs/screenshot.png
+├── docs/
+│   ├── screenshot.png         Chrome, light theme
+│   └── screenshot-firefox.jpg Firefox, dark theme
 ├── LICENSE                    MIT
 └── README.md
 ```
