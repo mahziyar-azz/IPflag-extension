@@ -44,6 +44,11 @@ Requires **Chrome 120 or newer** — that is the release where `chrome.alarms` g
 
 ### Firefox
 
+<a href="https://addons.mozilla.org/en-US/firefox/addon/ipflag/"><img src="assets/get-addon.webp" alt="Get the Add-on" width="200"></a>
+
+Install the signed build straight from addons.mozilla.org — nothing to unpack, and it
+survives restarts. To load an unsigned copy for development instead:
+
 1. Build the Firefox copy: `python3 scripts/build.py firefox`
    (or use the generated `ipflag-firefox.zip`).
 2. Open `about:debugging#/runtime/this-firefox`.
@@ -52,9 +57,8 @@ Requires **Chrome 120 or newer** — that is the release where `chrome.alarms` g
 4. Pin IPFlag from the extensions (puzzle-piece) menu.
 
 Requires **Firefox 140 or newer**. A temporary add-on is removed when Firefox
-restarts. For a permanent install, sign the ZIP through
-[addons.mozilla.org](https://addons.mozilla.org/developers/) or use a development
-profile with signature checks disabled.
+restarts; for a permanent install use the AMO link above, or a development profile
+with signature checks disabled.
 
 > Firefox grants the declared host permissions at install time and lets you revoke
 > them per site. If the abuse row says *Unavailable*, open `about:addons` → IPFlag →
