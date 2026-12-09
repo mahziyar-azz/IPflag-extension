@@ -1,4 +1,4 @@
-[![Get the Add-on](assets/get-addon.webp)](https://addons.mozilla.org/en-US/firefox/addon/ipflag/)
+<a href="https://addons.mozilla.org/en-US/firefox/addon/ipflag/"><img src="assets/get-addon.webp" alt="Get the Add-on" width="200"></a>
 
 # IPFlag
 
