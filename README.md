@@ -196,7 +196,7 @@ ipflag/
 ├── docs/
 │   ├── screenshot.png         Chrome, light theme
 │   └── screenshot-firefox.jpg Firefox, dark theme
-├── LICENSE                    MIT
+├── LICENSE                    MITNC-1.0
 └── README.md
 ```
 
@@ -267,6 +267,6 @@ The popup is 360 px wide and about 475 px tall. It follows `prefers-color-scheme
 
 ## License
 
-MIT. See [`LICENSE`](LICENSE).
+MITNC-1.0 (MIT + No Claude). See [`LICENSE`](LICENSE).
 
 The flag artwork comes from [FlagCDN](https://flagcdn.com), which serves public domain flags as an MIT-licensed project, and is embedded as PNGs in `assets/flags/`. The geolocation data belongs to whoever serves it, [kameroapi](https://kameroapi.vercel.app) and [ipwho.is](https://ipwho.is). This extension only reads their public JSON.
