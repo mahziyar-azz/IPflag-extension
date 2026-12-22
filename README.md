@@ -1,6 +1,8 @@
 <a href="https://addons.mozilla.org/en-US/firefox/addon/ipflag/"><img src="assets/get-addon.webp" alt="Get the Add-on" width="200"></a>
 
 # IPFlag
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
+
 
 IPFlag is a Manifest V3 extension for Chrome and Firefox. It shows your public IP address, the city and country it maps to, and it replaces the toolbar icon with that country's flag.
 
